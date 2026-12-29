@@ -1,6 +1,14 @@
 # Bilibili NEXT (Touch / iPad 触控优化版)
 
-> 本仓库基于开源项目 **[wzk112/Bilibili-NEXT](https://github.com/wzk112/Bilibili-NEXT)**（`v1.1.17`，MIT 协议）进行二次修改，专为 **macOS 触屏设备** 与 **iPad 风格触控操作** 优化。
+**Bilibili NEXT Touch** 是一款专为 **macOS 触屏设备**（如平板虚拟化 macOS、外接触控屏及习惯 iPad 操作手势的用户）打造的**非官方原生哔哩哔哩（B 站）客户端**，采用 SwiftUI、Liquid Glass 液态玻璃质感与系统原生 AVPlayer 构建。
+
+### 为什么有这个版本？
+原版桌面端 B 站客户端（含官方客户端及多数开源桌面端）主要面向键鼠设计，在触屏设备上使用时往往存在**按钮偏小、缺少视频滑动手势、右键菜单难以触发、竖屏窗口过宽**等痛点；此外，在部分虚拟化或特殊硬件解码环境下，还会遇到 HEVC 解码黑屏、CDN 302 跳转被拦截导致大批视频无法起播的问题。
+
+因此，本项目基于优秀的开源项目 **[wzk112/Bilibili-NEXT](https://github.com/wzk112/Bilibili-NEXT)**（`v1.1.17`，MIT 协议）进行二次优化，在完整保留原版原生流畅度与轻量化特性的基础上，全面重构了 **iPad 风格的触控手势、大按钮交互、竖屏适配与播放兼容性**。
+
+![Bilibili NEXT Touch 主界面预览](Assets/touch-home-preview.jpg)
+
 > 本项目仍遵循原 [MIT 协议](LICENSE)，保留原版权声明及第三方组件声明（[THIRD_PARTY.md](THIRD_PARTY.md)、[Vendor/BiliKitCore/LICENSE](Vendor/BiliKitCore/LICENSE)）。本项目为非官方开源客户端，与哔哩哔哩官方无任何关联，Bilibili 相关商标及视频内容版权归原权利人所有。
 
 ## 本分支主要改动
