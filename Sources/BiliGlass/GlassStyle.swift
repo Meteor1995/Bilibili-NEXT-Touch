@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 import CoreImage
 
 enum AppLayout {
-  static let sidebarWidth: CGFloat = 196
+  static let sidebarWidth: CGFloat = 156
   static let compactSidebarWidth: CGFloat = 64
   static let toolbarHeight: CGFloat = 60
   static let mainToolbarHeight: CGFloat = 42

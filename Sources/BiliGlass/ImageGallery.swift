@@ -36,7 +36,7 @@ struct ImageGallery: View {
       ZStack {
         Color.black.opacity(0.2)
         if let image {
-          NativeImageCanvas(image:image,zoom:zoom,animate:!reduceMotion).transition(.opacity)
+          NativeImageCanvas(image:image,zoom:zoom,animate:!reduceMotion,onSwipe: target.urls.count > 1 ? { delta in change(delta) } : nil).transition(.opacity)
         } else if loading { ProgressView("正在加载原图") }
         else { ContentUnavailableView("图片未能加载",systemImage:"photo",description:Text(error ?? "请重试")) }
       }.clipShape(.rect(cornerRadius:18)).frame(maxWidth:.infinity,maxHeight:.infinity)
@@ -98,6 +98,7 @@ struct NativeImageCanvas: NSViewRepresentable {
   let image: NSImage
   let zoom: Double
   let animate: Bool
+  var onSwipe: ((Int) -> Void)? = nil
   final class CenteredClip: NSClipView {
     override func constrainBoundsRect(_ proposed: NSRect) -> NSRect {
       var result = super.constrainBoundsRect(proposed)
@@ -112,7 +113,25 @@ struct NativeImageCanvas: NSViewRepresentable {
     let picture = NSImageView()
     var requestedZoom = 1.0
     var needsFit = true
+    var onSwipe: ((Int) -> Void)?
     private var lastViewport = NSSize.zero
+    private var dragStart: NSPoint?
+    override func mouseDown(with event: NSEvent) {
+      dragStart = convert(event.locationInWindow, from: nil)
+      super.mouseDown(with: event)
+    }
+    override func mouseUp(with event: NSEvent) {
+      if let start = dragStart, requestedZoom <= 1.05 {
+        let end = convert(event.locationInWindow, from: nil)
+        let dx = end.x - start.x
+        let dy = end.y - start.y
+        if abs(dx) >= 56 && abs(dx) > abs(dy) * 1.5 {
+          onSwipe?(dx < 0 ? 1 : -1)
+        }
+      }
+      dragStart = nil
+      super.mouseUp(with: event)
+    }
     override init(frame:NSRect) {
       super.init(frame:frame)
       contentView = CenteredClip(); contentView.drawsBackground = false
@@ -143,6 +162,7 @@ struct NativeImageCanvas: NSViewRepresentable {
   }
   func makeNSView(context:Context) -> Scroll { Scroll() }
   func updateNSView(_ view:Scroll,context:Context) {
+    view.onSwipe = onSwipe
     if view.picture.image !== image { view.picture.image = image; view.needsFit = true; view.needsLayout = true }
     if view.requestedZoom != zoom { view.requestedZoom = zoom; view.applyZoom(animated:animate) }
   }

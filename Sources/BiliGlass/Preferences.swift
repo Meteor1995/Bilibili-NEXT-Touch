@@ -32,7 +32,8 @@ struct PreferencesView: View {
   @AppStorage("keepAudioWithoutMiniPlayer") private var keepAudioWithoutMiniPlayer = false
   @AppStorage("showScrollMiniPlayer") private var scrollMiniPlayer = true
   @AppStorage("showRelatedVideos") private var showRelatedVideos = true
-  @AppStorage("compactDesktopFeed") private var compactFeed = false
+  @AppStorage("homeCardDensity") private var homeCardDensity = HomeCardDensity.comfortable
+  @AppStorage("doubleTapSideSeek") private var doubleTapSideSeek = true
   @AppStorage("recommendationBlockedKeywords") private var blockedKeywords = ""
   @AppStorage("autoPlayParts") private var autoParts = true
   @AppStorage("autoPlayNext") private var autoNext = false
@@ -138,6 +139,9 @@ struct PreferencesView: View {
         Text(VideoCodecPreference.hardwareDecodeSummary + "具体解码方式由系统播放器选择。")
           .font(.caption).foregroundStyle(.secondary)
         toggleRow("打开视频后自动播放", value: $autoPlay)
+        toggleRow("双击画面两侧快退 / 快进 10 秒", value: $doubleTapSideSeek)
+        Text("开启后，双击视频左侧快退 10 秒、右侧快进 10 秒、中间暂停/播放；关闭后任意位置双击暂停/播放。")
+          .font(.caption).foregroundStyle(.secondary)
         toggleRow("切换页面时显示小窗", value: $navigationMiniPlayer)
         if !navigationMiniPlayer {
           toggleRow("不显示小窗时继续播放音频", value: $keepAudioWithoutMiniPlayer)
@@ -191,7 +195,11 @@ struct PreferencesView: View {
     VStack(spacing: 18) {
       section("首页与导航") {
         BrowsePreferenceFields()
-        toggleRow("紧凑首页", value: $compactFeed)
+        Picker("首页卡片密度", selection: $homeCardDensity) {
+          ForEach(HomeCardDensity.allCases) { Text($0.shortTitle).tag($0) }
+        }.pickerStyle(.segmented)
+        Text("调整推荐、热门、分区等列表每排显示的视频数量；竖屏或窄窗口下自动适配为每排 2 列。")
+          .font(.caption).foregroundStyle(.secondary)
         RecommendationKeywordField(keywords: $blockedKeywords)
       }
       section("设置迁移") { SettingsTransferButtons() }

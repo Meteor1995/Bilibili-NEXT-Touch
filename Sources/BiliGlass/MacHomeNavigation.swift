@@ -71,7 +71,13 @@ struct MacSidebar: View {
   private func navigationRow(_ destination: Destination, page: StartPage, shape: MacSidebarGeometry) -> some View {
     let selected = store.destination == destination && !store.showPlayer
     let row = RoundedRectangle(cornerRadius: shape.rowRadius)
-    return Button { store.navigate(destination) } label: {
+    return Button {
+      if selected {
+        store.scrollToTopTrigger += 1
+      } else {
+        store.navigate(destination)
+      }
+    } label: {
       Image(systemName: destination.icon)
         .font(.system(size: 16, weight: selected ? .semibold : .medium))
         .frame(width: 24)
@@ -140,6 +146,57 @@ private struct MacAccountFooter: View {
     }
       .buttonStyle(.pointerPlain).foregroundStyle(.secondary)
       .help("设置").accessibilityLabel("设置").accessibilityIdentifier("open-settings")
+  }
+}
+
+struct MacTopChannelStrip: View {
+  @Bindable var store: Store
+  let preferences: BrowsePreferences
+
+  var body: some View {
+    ScrollViewReader { proxy in
+      ScrollView(.horizontal) {
+        HStack(spacing: 6) {
+          ForEach(preferences.sidebarPages) { page in
+            if let destination = Destination(rawValue: page.title) {
+              let selected = store.destination == destination && !store.showPlayer
+              Button {
+                if selected {
+                  store.scrollToTopTrigger += 1
+                } else {
+                  store.navigate(destination)
+                }
+              } label: {
+                Text(destination.rawValue)
+                  .font(.system(size: 14, weight: selected ? .semibold : .medium))
+                  .foregroundStyle(selected ? .white : .primary)
+                  .padding(.horizontal, 13)
+                  .frame(height: AppLayout.mainToolbarHeight - 6)
+                  .background(selected ? biliPink : .primary.opacity(0.065), in: .capsule)
+                  .overlay {
+                    Capsule()
+                      .strokeBorder(selected ? .clear : .primary.opacity(0.09), lineWidth: 1)
+                      .allowsHitTesting(false)
+                  }
+                  .contentShape(.capsule)
+              }
+              .buttonStyle(.pointerPlain)
+              .id(destination)
+              .help(selected ? "点击回到顶部" : destination.rawValue)
+              .accessibilityLabel(destination.rawValue)
+              .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+          }
+        }
+        .padding(.vertical, 2)
+      }
+      .scrollIndicators(.never)
+      .onChange(of: store.destination) { _, next in
+        withAnimation(.easeInOut(duration: 0.2)) {
+          proxy.scrollTo(next, anchor: .center)
+        }
+      }
+    }
   }
 }
 

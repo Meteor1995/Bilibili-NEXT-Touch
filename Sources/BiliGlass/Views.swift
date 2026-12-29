@@ -10,25 +10,33 @@ struct RootView: View {
   @AppStorage("macSidebarVisible") private var sidebarVisible = true
   @AppStorage("macSidebarCollapseMode") private var sidebarMode = MacSidebarCollapseMode.icons
   @AppStorage("showNavigationMiniPlayer") private var navigationMiniPlayer = true
-  @AppStorage("compactDesktopFeed") private var compactFeed = false
+  @AppStorage("homeCardDensity") private var homeCardDensity = HomeCardDensity.comfortable
   @AppStorage("recommendationBlockedKeywords") private var blockedKeywords = ""
   private var compactSidebar: Bool { !sidebarVisible && sidebarMode == .icons }
   private var showsSidebar: Bool { sidebarVisible || sidebarMode == .icons }
-  private var visibleSidebarWidth: CGFloat { showsSidebar ? (compactSidebar ? AppLayout.compactSidebarWidth : AppLayout.sidebarWidth) : 0 }
+  private var isPortraitOrNarrow: Bool { windowWidth < 780 }
+  private var effectiveShowsSidebar: Bool { !isPortraitOrNarrow && showsSidebar }
+  private var visibleSidebarWidth: CGFloat { effectiveShowsSidebar ? (compactSidebar ? AppLayout.compactSidebarWidth : AppLayout.sidebarWidth) : 0 }
   private var showsNavigationMiniPlayer: Bool { navigationMiniPlayer && store.showsMiniPlayer }
+  private var shouldCollapseSearch: Bool { !store.showPlayer && windowWidth < 960 && !compactSearchExpanded && !searchFocused && store.query.isEmpty }
   private var navigation = NavigationCustomization()
   @State private var diagnosticChallenge: InteractionChallenge?
   @State private var headerLeadingFrame = CGRect.zero
+  @State private var headerChannelsFrame = CGRect.zero
   @State private var headerRefreshFrame = CGRect.zero
   @State private var searchFieldFrame = CGRect.zero
   @State private var searchPanelFrame = CGRect.zero
+  @State private var windowWidth: CGFloat = 1200
+  @State private var compactSearchExpanded = false
+  @State private var browseScrollOffset: CGFloat = 0
+  @State private var pullRefreshTriggered = false
   private var windowContent: some View {
     ZStack {
       if !store.isAnyFullscreen { GlassBackdrop() }
       GeometryReader { viewport in
       VStack(spacing: 12) {
         topbar.padding(.leading, 80).padding(.top, AppLayout.mainToolbarTopInset)
-        SidePanelLayout(panelWidth: visibleSidebarWidth, spacing: 14, edge: .leading) {
+        SidePanelLayout(panelWidth: visibleSidebarWidth, spacing: effectiveShowsSidebar ? 14 : 0, edge: .leading) {
           VStack(spacing: 12) {
             if let reason = store.loginUpgradeReason, !store.loginUpgradeDismissed {
               HStack(spacing: 12) {
@@ -45,14 +53,15 @@ struct RootView: View {
             availableHeight: max(0, viewport.size.height - AppLayout.mainHeaderHeight - 28))
             .frame(width: sidebarMode == .hidden ? AppLayout.sidebarWidth : nil)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing).clipped()
-            .opacity(showsSidebar ? 1 : 0)
-            .allowsHitTesting(showsSidebar).accessibilityHidden(!showsSidebar)
+            .opacity(effectiveShowsSidebar ? 1 : 0)
+            .allowsHitTesting(effectiveShowsSidebar).accessibilityHidden(!effectiveShowsSidebar)
         }.interfaceAnimation(visibleSidebarWidth, animation: InterfaceMotion.sidebar)
       }
-        .padding(.horizontal, 16).padding(.bottom, 16)
+        .padding(.horizontal, isPortraitOrNarrow ? 10 : 16).padding(.bottom, isPortraitOrNarrow ? 10 : 16)
         .opacity(store.isAnyFullscreen ? 0 : 1)
         .allowsHitTesting(!store.isAnyFullscreen)
         .accessibilityHidden(store.isAnyFullscreen)
+        .onChange(of: viewport.size.width, initial: true) { _, width in windowWidth = width }
       }
       if store.fullscreen.isPresented {
         FullscreenPlayerContent(store: store, close: { store.fullscreen.close() }).ignoresSafeArea()
@@ -90,14 +99,14 @@ struct RootView: View {
     .onChange(of: store.api.authenticationGeneration) { store.coverPreview.stop() }
     .onChange(of: phase) { if phase != .active { searchFocused = false; store.coverPreview.stop() } }
     .tint(biliPink).appAppearance().buttonStyle(.appGlassButton).menuStyle(MacControlMenuStyle())
-    .frame(minWidth: 1020, maxWidth: .infinity, minHeight: 720, maxHeight: .infinity)
+    .frame(minWidth: 420, maxWidth: .infinity, minHeight: 560, maxHeight: .infinity)
     .background { InitialWindowFocus().frame(width: 0, height: 0) }
     .appWindowBackground()
   }
   private var presentedContent: some View {
     windowContent
     .background {
-      MainWindowChrome(toolbarControls: [headerLeadingFrame, searchFieldFrame, headerRefreshFrame],
+      MainWindowChrome(toolbarControls: [headerLeadingFrame, headerChannelsFrame, searchFieldFrame, headerRefreshFrame],
         searchRegions: [searchFieldFrame, searchPanelFrame], searchActive: searchFocused,
         dismissSearch: dismissSearch,
         windowInactive: { searchFocused = false; store.coverPreview.stop() }).frame(width: 0, height: 0)
@@ -255,17 +264,20 @@ struct RootView: View {
   private func dismissSearch() {
     searchRequested = false
     searchFocused = false
+    if store.query.isEmpty { compactSearchExpanded = false }
     NSApp.keyWindow?.makeFirstResponder(nil)
   }
   private var topbar: some View {
-    HStack(spacing: 12) {
-      HStack(spacing: 12) {
-      Button { sidebarVisible.toggle() } label: {
-        Image(systemName: "sidebar.left").font(.system(size: 16, weight: .medium))
-      }.help(sidebarVisible ? (sidebarMode == .hidden ? "隐藏侧栏" : "收起侧栏文字") : "展开侧栏")
-        .accessibilityLabel(sidebarVisible ? "收起侧栏" : "展开侧栏")
-        .accessibilityIdentifier("toggle-sidebar")
-      if !showsSidebar {
+    HStack(spacing: 10) {
+      HStack(spacing: 10) {
+      if !isPortraitOrNarrow {
+        Button { sidebarVisible.toggle() } label: {
+          Image(systemName: "sidebar.left").font(.system(size: 16, weight: .medium))
+        }.help(sidebarVisible ? (sidebarMode == .hidden ? "隐藏侧栏" : "收起侧栏文字") : "展开侧栏")
+          .accessibilityLabel(sidebarVisible ? "收起侧栏" : "展开侧栏")
+          .accessibilityIdentifier("toggle-sidebar")
+      }
+      if !effectiveShowsSidebar {
         MacNavigationMenu(store: store, preferences: navigation.preferences)
       }
       if store.showPlayer {
@@ -283,37 +295,82 @@ struct RootView: View {
         }
       }
       }.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { headerLeadingFrame = $0 }
-      Spacer(minLength: 0)
-      HStack(spacing: 10) {
-        Image(systemName: "magnifyingglass").font(.system(size: 15)).foregroundStyle(.secondary)
-        TextField("搜索视频或粘贴 BV 号", text: $store.query).font(.system(size: 15)).focused($searchFocused).textFieldStyle(.plain)
-          .simultaneousGesture(TapGesture().onEnded { searchRequested = true })
-          .onSubmit { dismissSearch(); store.search() }
-          .onExitCommand { dismissSearch() }
-        if !store.query.isEmpty {
-          Button {
-            store.clearSearch()
-          } label: {
-            Image(systemName: "xmark.circle.fill").font(.system(size: 16)).foregroundStyle(.secondary)
-              .frame(width: 28, height: 28).contentShape(.rect)
-          }.buttonStyle(.pointerPlain).help("清除搜索")
+      if !store.showPlayer {
+        MacTopChannelStrip(store: store, preferences: navigation.preferences)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { headerChannelsFrame = $0 }
+      } else {
+        Spacer(minLength: 0)
+      }
+      if shouldCollapseSearch {
+        Button {
+          compactSearchExpanded = true
+          searchRequested = true
+          searchFocused = true
+        } label: {
+          Image(systemName: "magnifyingglass").font(.system(size: 16, weight: .medium))
         }
-      }.padding(.horizontal, 14).frame(maxWidth: 520).frame(height: AppLayout.mainToolbarHeight)
-        .background(.primary.opacity(0.065), in: .capsule)
-        .overlay { Capsule().strokeBorder(.primary.opacity(0.09)).allowsHitTesting(false) }
+        .help("搜索视频")
+        .accessibilityLabel("搜索视频")
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { searchFieldFrame = $0 }
-      Spacer(minLength: 0)
+      } else {
+        HStack(spacing: 8) {
+          Image(systemName: "magnifyingglass").font(.system(size: 15)).foregroundStyle(.secondary)
+          TextField("搜索视频或粘贴 BV 号", text: $store.query).font(.system(size: 15)).focused($searchFocused).textFieldStyle(.plain)
+            .simultaneousGesture(TapGesture().onEnded { searchRequested = true })
+            .onSubmit { dismissSearch(); store.search() }
+            .onExitCommand { dismissSearch() }
+          if !store.query.isEmpty {
+            Button {
+              store.clearSearch()
+            } label: {
+              Image(systemName: "xmark.circle.fill").font(.system(size: 16)).foregroundStyle(.secondary)
+                .frame(width: 28, height: 28).contentShape(.rect)
+            }.buttonStyle(.pointerPlain).help("清除搜索")
+          } else if compactSearchExpanded {
+            Button {
+              dismissSearch()
+            } label: {
+              Image(systemName: "xmark").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+                .frame(width: 26, height: 26).contentShape(.rect)
+            }.buttonStyle(.pointerPlain).help("收起搜索")
+          }
+        }.padding(.horizontal, 14)
+          .frame(maxWidth: store.showPlayer ? 520 : (windowWidth < 1180 ? 220 : 300))
+          .frame(height: AppLayout.mainToolbarHeight)
+          .background(.primary.opacity(0.065), in: .capsule)
+          .overlay { Capsule().strokeBorder(.primary.opacity(0.09)).allowsHitTesting(false) }
+          .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { searchFieldFrame = $0 }
+      }
+      if store.showPlayer {
+        Spacer(minLength: 0)
+      }
       Button {
         if store.showPlayer { store.playback.retry(api: store.api) } else { store.reload() }
       } label: {
         Image(systemName: "arrow.clockwise").font(.system(size: 16, weight: .medium))
       }.help("刷新")
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { headerRefreshFrame = $0 }
-    }.toolbarButtons().padding(.horizontal, 12).frame(height: AppLayout.mainToolbarHeight)
+    }.toolbarButtons().padding(.horizontal, isPortraitOrNarrow ? 6 : 12).frame(height: AppLayout.mainToolbarHeight)
+  }
+  private var channelSwipeGesture: some Gesture {
+    DragGesture(minimumDistance: 28, coordinateSpace: .local)
+      .onEnded { value in
+        guard !store.showPlayer, store.activeQuery.isEmpty else { return }
+        let dx = value.translation.width
+        let dy = value.translation.height
+        guard abs(dx) >= 72, abs(dx) > abs(dy) * 1.8 else { return }
+        let destinations = navigation.preferences.sidebarPages.compactMap { Destination(rawValue: $0.title) }
+        guard let currentIndex = destinations.firstIndex(of: store.destination) else { return }
+        let targetIndex = dx < 0 ? currentIndex + 1 : currentIndex - 1
+        guard destinations.indices.contains(targetIndex) else { return }
+        store.navigate(destinations[targetIndex])
+      }
   }
   @ViewBuilder private var content: some View {
     ZStack {
       browsingContent.id(store.destination).clipShape(.rect(cornerRadius: AppLayout.panelRadius))
+        .simultaneousGesture(channelSwipeGesture)
         .transition(.identity).interfacePageArrival(store.destination)
         .opacity(store.showPlayer ? 0 : 1)
         .allowsHitTesting(!store.showPlayer).accessibilityHidden(store.showPlayer)
@@ -347,74 +404,161 @@ struct RootView: View {
       }
   }
   private var browse: some View {
-    ScrollView {
-      LazyVStack(alignment: .leading, spacing: 16) {
-        if !compactFeed || !store.activeQuery.isEmpty || ![.recommend, .popular, .regions].contains(store.destination) {
-          HStack(alignment: .firstTextBaseline) {
-            Text(store.activeQuery.isEmpty ? store.destination.rawValue : "搜索结果").font(AppLayout.pageTitle)
-            if !store.activeQuery.isEmpty { Text(store.activeQuery).foregroundStyle(.secondary) }
-            Spacer()
-            if store.busy { ProgressView().controlSize(.small) }
+    ScrollViewReader { scrollProxy in
+      ScrollView {
+        LazyVStack(alignment: .leading, spacing: 16) {
+          Color.clear.frame(height: 0).id("browse-top")
+          if browseScrollOffset < -16 || pullRefreshTriggered {
+            HStack(spacing: 8) {
+              if store.busy || pullRefreshTriggered {
+                ProgressView().controlSize(.small)
+                Text("正在刷新…")
+              } else {
+                Image(systemName: browseScrollOffset < -60 ? "arrow.up.circle.fill" : "arrow.down.circle")
+                  .foregroundStyle(biliPink)
+                Text(browseScrollOffset < -60 ? "松手立即刷新" : "继续下拉刷新")
+              }
+            }
+            .font(.callout.weight(.medium))
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 6)
           }
+          if !store.activeQuery.isEmpty || ![.recommend, .popular, .regions].contains(store.destination) {
+            HStack(alignment: .firstTextBaseline) {
+              Text(store.activeQuery.isEmpty ? store.destination.rawValue : "搜索结果").font(AppLayout.pageTitle)
+              if !store.activeQuery.isEmpty { Text(store.activeQuery).foregroundStyle(.secondary) }
+              Spacer()
+              if store.busy { ProgressView().controlSize(.small) }
+            }
+          }
+          if !store.activeQuery.isEmpty { SearchFilters(store: store) }
+          if store.destination == .regions && store.activeQuery.isEmpty { RegionSelector(store: store) }
+          if [.favorites, .later].contains(store.destination) && store.activeQuery.isEmpty { LibraryToolbar(store: store) }
+          if store.destination == .favorites && !store.folders.isEmpty {
+            Picker("收藏夹", selection: $store.selectedFolder) {
+              ForEach(store.folders) { f in Text(f.title + "（\(f.count)）").tag(f.id) }
+            }.pickerStyle(.menu)
+          }
+          if let error = store.error, store.videos.isEmpty { ErrorBanner(text: error) { store.reload() } }
+          if store.videos.isEmpty && store.searchUsers.isEmpty && !store.busy && !store.restoring && store.error == nil {
+            ContentUnavailableView(
+              "没有找到视频", systemImage: "magnifyingglass", description: Text("换个关键词试试"))
+          }
+          if !store.activeQuery.isEmpty && store.searchOptions.users { SearchUserResults(store: store) } else {
+            videoGrid(store.destination == .later && !store.libraryQuery.isEmpty ? store.videos.filter { $0.title.localizedCaseInsensitiveContains(store.libraryQuery) || $0.author.localizedCaseInsensitiveContains(store.libraryQuery) } : store.videos)
+              .interfaceFade(store.videos.isEmpty)
+          }
+          if !store.videos.isEmpty || (!store.activeQuery.isEmpty && !store.searchUsers.isEmpty) {
+            LoadMoreFooter(loading: store.busy, hasMore: store.hasMore, error: store.error, count: store.videos.count + store.searchUsers.count) { store.more() }
+          }
+        }.padding(AppLayout.pageInset).padding(.vertical, 8)
+      }
+      .onScrollGeometryChange(for: CGFloat.self) { geometry in
+        geometry.contentOffset.y + geometry.contentInsets.top
+      } action: { _, offset in
+        browseScrollOffset = offset
+        if offset < -64, !store.busy, !pullRefreshTriggered {
+          pullRefreshTriggered = true
+          store.reload()
+        } else if offset >= -12, pullRefreshTriggered, !store.busy {
+          pullRefreshTriggered = false
         }
-        if !store.activeQuery.isEmpty { SearchFilters(store: store) }
-        if store.destination == .regions && store.activeQuery.isEmpty { RegionSelector(store: store) }
-        if [.favorites, .later].contains(store.destination) && store.activeQuery.isEmpty { LibraryToolbar(store: store) }
-        if store.destination == .favorites && !store.folders.isEmpty {
-          Picker("收藏夹", selection: $store.selectedFolder) {
-            ForEach(store.folders) { f in Text(f.title + "（\(f.count)）").tag(f.id) }
-          }.pickerStyle(.menu)
+      }
+      .onChange(of: store.busy) { _, busy in
+        if !busy && browseScrollOffset >= -12 { pullRefreshTriggered = false }
+      }
+      .onChange(of: store.scrollToTopTrigger) {
+        withAnimation(.easeInOut(duration: 0.25)) {
+          scrollProxy.scrollTo("browse-top", anchor: .top)
         }
-        if let error = store.error, store.videos.isEmpty { ErrorBanner(text: error) { store.reload() } }
-        if store.videos.isEmpty && store.searchUsers.isEmpty && !store.busy && !store.restoring && store.error == nil {
-          ContentUnavailableView(
-            "没有找到视频", systemImage: "magnifyingglass", description: Text("换个关键词试试"))
-        }
-        if !store.activeQuery.isEmpty && store.searchOptions.users { SearchUserResults(store: store) } else {
-          videoGrid(store.destination == .later && !store.libraryQuery.isEmpty ? store.videos.filter { $0.title.localizedCaseInsensitiveContains(store.libraryQuery) || $0.author.localizedCaseInsensitiveContains(store.libraryQuery) } : store.videos)
-            .interfaceFade(store.videos.isEmpty)
-        }
-        if !store.videos.isEmpty || (!store.activeQuery.isEmpty && !store.searchUsers.isEmpty) {
-          LoadMoreFooter(loading: store.busy, hasMore: store.hasMore, error: store.error, count: store.videos.count + store.searchUsers.count) { store.more() }
-        }
-      }.padding(AppLayout.pageInset).padding(.vertical, 8)
-    }.modifier(RememberedScroll(memory: store.browsePosition, tracking: !store.showPlayer && !store.busy,
-      scrollingChanged: { store.coverPreview.setScrolling($0) }))
+      }
+      .modifier(RememberedScroll(memory: store.browsePosition, tracking: !store.showPlayer && !store.busy,
+        scrollingChanged: { store.coverPreview.setScrolling($0) }))
       .onDisappear { store.coverPreview.stop(); store.coverPreview.setScrolling(false) }
       .id(store.browseKey)
       .accessibilityIdentifier("browse-list")
       .overlay { if store.busy && store.videos.isEmpty { ProgressView("正在加载") } }
+      .overlay(alignment: .bottomTrailing) {
+        if browseScrollOffset > 520 && !store.showPlayer {
+          Button {
+            withAnimation(.easeInOut(duration: 0.25)) {
+              scrollProxy.scrollTo("browse-top", anchor: .top)
+            }
+          } label: {
+            Image(systemName: "arrow.up")
+              .font(.system(size: 16, weight: .semibold))
+              .frame(width: 44, height: 44)
+          }
+          .buttonStyle(.plain)
+          .foregroundStyle(.primary)
+          .appGlassEffect(.regular, in: .circle)
+          .shadow(color: .black.opacity(0.25), radius: 10, y: 4)
+          .padding(.trailing, 20)
+          .padding(.bottom, showsNavigationMiniPlayer ? 170 : 22)
+          .help("回到顶部")
+          .accessibilityLabel("回到顶部")
+          .transition(.opacity.combined(with: .scale(scale: 0.85)))
+        }
+      }
+    }
+  }
+  @ViewBuilder private func videoCardMenuItems(for video: Video) -> some View {
+    Button("播放") { store.open(video.bvid) }
+    Button("稍后再看") { Task { do { let aid = try await store.api.videoAid(video); await store.addLater(aid) } catch { store.interactionMessage = error.localizedDescription } } }
+    if store.destination == .later { Button("从稍后再看移除") { Task { do { try await store.api.removeWatchLater(video); store.reload() } catch { store.interactionMessage = error.localizedDescription } } } }
+    Button("复制链接") {
+      NSPasteboard.general.clearContents()
+      NSPasteboard.general.setString(
+        "https://www.bilibili.com/video/\(video.bvid)", forType: .string)
+    }
+    Link("在浏览器打开", destination: URL(string: "https://www.bilibili.com/video/\(video.bvid)")!)
+    VideoContextActions(store: store, video: video)
   }
   private func videoGrid(_ videos: [Video]) -> some View {
-    let isHome = store.activeQuery.isEmpty && [.recommend, .popular, .regions].contains(store.destination)
-    let dense = isHome && compactFeed
     let shown = !blockedKeywords.isEmpty && store.activeQuery.isEmpty && store.destination == .recommend
       ? videos.excludingRecommendationKeywords(blockedKeywords) : videos
     let blocked = store.blockedAuthors
     let filtered = blocked.isEmpty ? shown : shown.filter { !blocked.contains($0.ownerID ?? 0) }
-    let gap: CGFloat = dense ? 12 : 16
+    let contentWidth = max(320, windowWidth - visibleSidebarWidth - 48)
+    let gap: CGFloat = contentWidth < 760 ? 12 : homeCardDensity.gridSpacing
+    let columns: [GridItem] = contentWidth < 760
+      ? [GridItem(.flexible(), spacing: gap), GridItem(.flexible(), spacing: gap)]
+      : [GridItem(.adaptive(minimum: homeCardDensity.minColumnWidth, maximum: homeCardDensity.maxColumnWidth), spacing: gap)]
     return LazyVGrid(
-      columns: [GridItem(.adaptive(minimum: dense ? 190 : 230, maximum: dense ? 300 : 360), spacing: gap)],
+      columns: columns,
       alignment: .leading, spacing: gap
     ) {
       ForEach(filtered) { video in
-        Button {
-          store.openFeedVideo(video)
-        } label: {
-          VideoCard(video: video).equatable()
-        }.buttonStyle(InterfacePressStyle())
-          .accessibilityIdentifier("video-card-" + video.bvid)
-          .contextMenu {
-          Button("播放") { store.open(video.bvid) }
-          Button("稍后再看") { Task { do { let aid = try await store.api.videoAid(video); await store.addLater(aid) } catch { store.interactionMessage = error.localizedDescription } } }
-          if store.destination == .later { Button("从稍后再看移除") { Task { do { try await store.api.removeWatchLater(video); store.reload() } catch { store.interactionMessage = error.localizedDescription } } } }
-          Button("复制链接") {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(
-              "https://www.bilibili.com/video/\(video.bvid)", forType: .string)
+        ZStack(alignment: .bottomTrailing) {
+          Button {
+            store.openFeedVideo(video)
+          } label: {
+            VideoCard(
+              video: video,
+              titleFontSize: contentWidth < 760 ? 14 : homeCardDensity.titleFontSize,
+              metaFontSize: contentWidth < 760 ? 12 : homeCardDensity.metaFontSize,
+              reservesMenuSpace: true
+            ).equatable()
+          }.buttonStyle(InterfacePressStyle())
+            .accessibilityIdentifier("video-card-" + video.bvid)
+            .contextMenu { videoCardMenuItems(for: video) }
+          Menu {
+            videoCardMenuItems(for: video)
+          } label: {
+            Image(systemName: "ellipsis")
+              .font(.system(size: 13, weight: .semibold))
+              .foregroundStyle(.secondary)
+              .frame(width: 28, height: 24)
+              .contentShape(.rect)
           }
-          Link("在浏览器打开", destination: URL(string: "https://www.bilibili.com/video/\(video.bvid)")!)
-          VideoContextActions(store: store, video: video)
+          .menuStyle(.borderlessButton)
+          .menuIndicator(.hidden)
+          .fixedSize()
+          .padding(.trailing, 8)
+          .padding(.bottom, 6)
+          .help("更多操作")
+          .accessibilityLabel("更多操作")
         }
       }
     }
@@ -423,10 +567,15 @@ struct RootView: View {
 struct VideoCard: View, Equatable {
   let video: Video
   var showsViews = true
+  var titleFontSize: CGFloat = 15
+  var metaFontSize: CGFloat = 12.5
+  var reservesMenuSpace = false
   @Environment(\.coverPreview) private var preview
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
     lhs.video == rhs.video && lhs.showsViews == rhs.showsViews
+      && lhs.titleFontSize == rhs.titleFontSize && lhs.metaFontSize == rhs.metaFontSize
+      && lhs.reservesMenuSpace == rhs.reservesMenuSpace
   }
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
@@ -454,7 +603,7 @@ struct VideoCard: View, Equatable {
           else { preview?.stop(videoID: video.bvid) }
         }
         .onDisappear { preview?.stop(videoID: video.bvid) }
-      Text(video.title).font(.system(size: 14, weight: .medium)).lineLimit(2, reservesSpace: true)
+      Text(video.title).font(.system(size: titleFontSize, weight: .medium)).lineLimit(2, reservesSpace: true)
         .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
         .foregroundStyle(.primary).help(video.title)
       HStack(spacing: 8) {
@@ -464,7 +613,8 @@ struct VideoCard: View, Equatable {
           Text(date, format: .dateTime.year().month(.twoDigits).day(.twoDigits))
             .fixedSize().help("发布时间 · " + date.formatted(AppDateFormat.timestamp))
         }
-      }.font(.system(size: 12)).foregroundStyle(.secondary)
+      }.font(.system(size: metaFontSize)).foregroundStyle(.secondary)
+        .padding(.trailing, reservesMenuSpace ? 28 : 0)
     }.padding(8).padding(.bottom, 2)
       .background(.primary.opacity(0.045), in: .rect(cornerRadius: AppLayout.panelRadius))
       .contentShape(.rect(cornerRadius: AppLayout.panelRadius))

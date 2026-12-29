@@ -4,10 +4,13 @@ import SwiftUI
 struct VideoSurfaceClickTarget: View {
   let playback: Playback
   let isFullscreen: Bool
+  var isLocked: Bool = false
   let onSingleTap: () -> Void
   let onPinchFullscreen: (Bool) -> Void
   let onSwipeBack: () -> Void
+  var onLockedTap: () -> Void = {}
   var onInteraction: () -> Void = {}
+  @AppStorage("doubleTapSideSeek") private var doubleTapSideSeek = true
 
   private var detailsTitle: String { playback.showsDetails ? "隐藏播放详情" : "播放详情" }
 
@@ -15,10 +18,12 @@ struct VideoSurfaceClickTarget: View {
     VideoClickRegion(
       playback: playback,
       isFullscreen: isFullscreen,
+      isLocked: isLocked,
       onSingleTap: onSingleTap,
       onDoubleTap: handleDoubleTap,
       onPinchFullscreen: onPinchFullscreen,
       onSwipeBack: onSwipeBack,
+      onLockedTap: onLockedTap,
       onInteraction: onInteraction,
       detailsTitle: detailsTitle,
       onDetails: toggleDetails
@@ -36,9 +41,23 @@ struct VideoSurfaceClickTarget: View {
     playback.showsDetails.toggle()
   }
 
-  private func handleDoubleTap() {
+  private func handleDoubleTap(_ xRatio: Double) {
     onInteraction()
     playback.focusPlayer()
+    if doubleTapSideSeek, xRatio < 0.30 || xRatio > 0.70 {
+      let dur = playback.durationSeconds
+      let pos = playback.positionSeconds.isFinite ? max(0, playback.positionSeconds) : 0
+      if xRatio < 0.30 {
+        let target = max(0, pos - 10)
+        playback.seek(to: target)
+        playback.feedback.show("快退 10 秒", symbol: "gobackward.10", duration: .milliseconds(800))
+      } else {
+        let target = (dur.isFinite && dur > 0) ? min(dur, pos + 10) : pos + 10
+        playback.seek(to: target)
+        playback.feedback.show("快进 10 秒", symbol: "goforward.10", duration: .milliseconds(800))
+      }
+      return
+    }
     let willPlay = !playback.wantsPlayback
     playback.togglePlayback()
     playback.feedback.show(
@@ -52,10 +71,12 @@ struct VideoSurfaceClickTarget: View {
 private struct VideoClickRegion: NSViewRepresentable {
   let playback: Playback
   let isFullscreen: Bool
+  var isLocked: Bool
   var onSingleTap: () -> Void
-  var onDoubleTap: () -> Void
+  var onDoubleTap: (Double) -> Void
   var onPinchFullscreen: (Bool) -> Void
   var onSwipeBack: () -> Void
+  var onLockedTap: () -> Void
   var onInteraction: () -> Void
   var detailsTitle: String
   var onDetails: () -> Void
@@ -63,10 +84,12 @@ private struct VideoClickRegion: NSViewRepresentable {
   func updateNSView(_ view: ClickView, context: Context) {
     view.playback = playback
     view.isFullscreen = isFullscreen
+    view.isLocked = isLocked
     view.onSingleTap = onSingleTap
     view.onDoubleTap = onDoubleTap
     view.onPinchFullscreen = onPinchFullscreen
     view.onSwipeBack = onSwipeBack
+    view.onLockedTap = onLockedTap
     view.onInteraction = onInteraction
     view.detailsTitle = detailsTitle
     view.onDetails = onDetails
@@ -76,10 +99,12 @@ private struct VideoClickRegion: NSViewRepresentable {
     private enum DragMode { case none, seek, brightness, volume, back }
     weak var playback: Playback?
     var isFullscreen = false
+    var isLocked = false
     var onSingleTap: (() -> Void)?
-    var onDoubleTap: (() -> Void)?
+    var onDoubleTap: ((Double) -> Void)?
     var onPinchFullscreen: ((Bool) -> Void)?
     var onSwipeBack: (() -> Void)?
+    var onLockedTap: (() -> Void)?
     var onInteraction: (() -> Void)?
     var detailsTitle = ""
     var onDetails: (() -> Void)?
@@ -110,6 +135,7 @@ private struct VideoClickRegion: NSViewRepresentable {
     override func menu(for event: NSEvent) -> NSMenu? { nil }
 
     override func rightMouseDown(with event: NSEvent) {
+      if isLocked { onLockedTap?(); return }
       longPressWorkItem?.cancel()
       longPressWorkItem = nil
       singleTapWorkItem?.cancel()
@@ -144,6 +170,7 @@ private struct VideoClickRegion: NSViewRepresentable {
     }
 
     override func magnify(with event: NSEvent) {
+      if isLocked { return }
       switch event.phase {
       case .began:
         pinchDelta = event.magnification
@@ -169,6 +196,11 @@ private struct VideoClickRegion: NSViewRepresentable {
     }
 
     override func mouseDown(with event: NSEvent) {
+      if isLocked {
+        tracksPrimaryClick = true
+        dragMode = .none
+        return
+      }
       longPressWorkItem?.cancel()
       longPressWorkItem = nil
       didLongPress = false
@@ -211,6 +243,7 @@ private struct VideoClickRegion: NSViewRepresentable {
     }
 
     override func mouseDragged(with event: NSEvent) {
+      if isLocked { return }
       guard !didLongPress else { return }
       guard let playback else { tracksPrimaryClick = false; return }
       let point = convert(event.locationInWindow, from: nil)
@@ -323,11 +356,17 @@ private struct VideoClickRegion: NSViewRepresentable {
         }
         return
       }
-      guard tracksPrimaryClick, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+      let location = convert(event.locationInWindow, from: nil)
+      guard tracksPrimaryClick, bounds.contains(location) else { return }
+      if isLocked {
+        onLockedTap?()
+        return
+      }
       if event.clickCount >= 2 {
         singleTapWorkItem?.cancel()
         singleTapWorkItem = nil
-        onDoubleTap?()
+        let xRatio = Double(location.x / max(1, bounds.width))
+        onDoubleTap?(xRatio)
       } else {
         singleTapWorkItem?.cancel()
         let work = DispatchWorkItem { [weak self] in

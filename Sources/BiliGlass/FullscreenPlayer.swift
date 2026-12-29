@@ -71,6 +71,9 @@ struct FullscreenPlayerContent: View {
   let close: () -> Void
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var visible = true
+  @State private var isScreenLocked = false
+  @State private var lockBadgeVisible = false
+  @State private var lastLockTap = Date()
   @State private var hoveringControls = false
   @State private var adjustingPlayback = false
   @State private var danmakuSettingsPresented = false
@@ -90,6 +93,7 @@ struct FullscreenPlayerContent: View {
       VideoSurfaceClickTarget(
         playback: store.playback,
         isFullscreen: true,
+        isLocked: isScreenLocked,
         onSingleTap: {
           if visible { visible = false } else { wake() }
         },
@@ -97,6 +101,10 @@ struct FullscreenPlayerContent: View {
           if !enter { close() }
         },
         onSwipeBack: close,
+        onLockedTap: {
+          lastLockTap = Date()
+          lockBadgeVisible = true
+        },
         onInteraction: wake
       )
         .ignoresSafeArea()
@@ -145,8 +153,39 @@ struct FullscreenPlayerContent: View {
         }
           .frame(maxWidth: 1400)
           .onHover { hoveringControls = $0; if $0 { wake() } }
-      }.padding(24).opacity(visible ? 1:0).allowsHitTesting(visible)
+      }.padding(24).opacity(visible && !isScreenLocked ? 1 : 0).allowsHitTesting(visible && !isScreenLocked)
         .animation(reduceMotion ? nil : .easeInOut(duration:0.18),value:visible)
+      HStack {
+        Button {
+          if isScreenLocked {
+            isScreenLocked = false
+            lockBadgeVisible = false
+            wake()
+            store.playback.feedback.show("已解锁屏幕", symbol: "lock.open.fill", duration: .milliseconds(900))
+          } else {
+            isScreenLocked = true
+            visible = false
+            lastLockTap = Date()
+            lockBadgeVisible = true
+            store.playback.feedback.show("已锁定手势，点左侧解锁", symbol: "lock.fill", duration: .milliseconds(1200))
+          }
+        } label: {
+          Image(systemName: isScreenLocked ? "lock.fill" : "lock.open")
+            .font(.system(size: 18, weight: .semibold))
+            .frame(width: 48, height: 48)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(isScreenLocked ? biliPink : .white)
+        .background(.black.opacity(0.68), in: .circle)
+        .overlay { Circle().strokeBorder(.white.opacity(0.22)).allowsHitTesting(false) }
+        .help(isScreenLocked ? "解锁屏幕手势" : "锁定屏幕防误触")
+        .accessibilityLabel(isScreenLocked ? "解锁屏幕手势" : "锁定屏幕防误触")
+        Spacer()
+      }
+      .padding(.horizontal, 24)
+      .opacity((isScreenLocked ? lockBadgeVisible : visible) ? 1 : 0)
+      .allowsHitTesting(isScreenLocked ? lockBadgeVisible : visible)
+      .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: isScreenLocked ? lockBadgeVisible : visible)
       PlaybackDetailsOverlay(playback: store.playback, topInset: 24, bottomInset: 100)
       Button("") { close() }.keyboardShortcut(.cancelAction).hidden()
     }.environment(\.colorScheme, .dark).tint(biliPink)
@@ -156,7 +195,9 @@ struct FullscreenPlayerContent: View {
         while !Task.isCancelled {
           try? await Task.sleep(for:.seconds(0.5))
           guard !Task.isCancelled else { return }
-          if store.playback.player.rate == 0 { if !visible { visible = true } }
+          if isScreenLocked {
+            if lockBadgeVisible && Date().timeIntervalSince(lastLockTap) > 3 { lockBadgeVisible = false }
+          } else if store.playback.player.rate == 0 { if !visible { visible = true } }
           else if visible && !hoveringControls && !adjustingPlayback && !danmakuSettingsPresented && !store.playback.showsDetails
             && Date().timeIntervalSince(lastInteraction) > 3 { visible = false }
           let window = store.playback.nativeView?.window

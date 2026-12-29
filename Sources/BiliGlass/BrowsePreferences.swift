@@ -58,10 +58,11 @@ struct SettingsTransfer: FileDocument, Codable {
     "autoPlay", "autoPlayParts", "autoPlayNext", "rememberPosition", "showRelatedVideos",
     "danmakuEnabled", "continuePlaybackOnReturn", "automaticPictureInPicture",
     "showNavigationMiniPlayer", "keepAudioWithoutMiniPlayer", "showScrollMiniPlayer",
-    "compactDesktopFeed", "showPhoneLibraryTab"]
+    "compactDesktopFeed", "showPhoneLibraryTab", "doubleTapSideSeek"]
   private static let stringChoices: [String: Set<String>] = [
     "appearance": ["system", "light", "dark"], "videoCodecPreference": ["auto", "h264", "av1", "hevc"],
     "glassStyle": ["clear", "regular"], "appTheme": ["original", "light", "dark", "system"],
+    "homeCardDensity": ["comfortable", "balanced", "compact"],
   ]
   static func snapshot(_ defaults: UserDefaults = .standard) -> Self {
     let switches = Dictionary(uniqueKeysWithValues: switchKeys.compactMap { key in
@@ -107,6 +108,60 @@ extension Array where Element == Video {
       !terms.contains { term in
         video.title.localizedCaseInsensitiveContains(term) || video.author.localizedCaseInsensitiveContains(term)
       }
+    }
+  }
+}
+
+enum HomeCardDensity: String, CaseIterable, Identifiable {
+  case comfortable, balanced, compact
+  var id: String { rawValue }
+  var title: String {
+    switch self {
+    case .comfortable: "舒适（横屏约 3 列）"
+    case .balanced: "均衡（横屏约 4 列）"
+    case .compact: "紧凑（横屏约 5 列）"
+    }
+  }
+  var shortTitle: String {
+    switch self {
+    case .comfortable: "舒适 · 3 列"
+    case .balanced: "均衡 · 4 列"
+    case .compact: "紧凑 · 5 列"
+    }
+  }
+  var minColumnWidth: CGFloat {
+    switch self {
+    case .comfortable: 315
+    case .balanced: 260
+    case .compact: 210
+    }
+  }
+  var maxColumnWidth: CGFloat {
+    switch self {
+    case .comfortable: 460
+    case .balanced: 380
+    case .compact: 310
+    }
+  }
+  var gridSpacing: CGFloat {
+    switch self {
+    case .comfortable: 18
+    case .balanced: 16
+    case .compact: 12
+    }
+  }
+  var titleFontSize: CGFloat {
+    switch self {
+    case .comfortable: 15.5
+    case .balanced: 14.5
+    case .compact: 13.5
+    }
+  }
+  var metaFontSize: CGFloat {
+    switch self {
+    case .comfortable: 13
+    case .balanced: 12
+    case .compact: 11.5
     }
   }
 }

@@ -87,6 +87,7 @@ private struct FeedSnapshot: Codable {
   var libraryQuery = ""
   var interactionMessage: String?
   var destination: Destination = .recommend
+  var scrollToTopTrigger = 0
   var searchFocus = 0
   var playerFocus = 0
   var videos: [Video] = []
@@ -174,6 +175,8 @@ private struct FeedSnapshot: Codable {
         queue: self.playQueue, parts: (UserDefaults.standard.object(forKey: "autoPlayParts") == nil || UserDefaults.standard.bool(forKey: "autoPlayParts")),
         collection: UserDefaults.standard.bool(forKey: "autoPlayNext")) {
         self.playQueueItem(next, present: self.showPlayer, automatic: true)
+      } else if self.fullscreen.isPresented {
+        self.fullscreen.close()
       }
     }
   }
