@@ -71,6 +71,14 @@ struct PlaybackSequenceTests {
     #expect(!AdaptiveNavigationLayout.usesColumns(width: 951, height: 669, isTablet: false))
     #expect(AdaptiveNavigationLayout.usesColumns(width: 500, height: 700, isTablet: true))
   }
+  @Test func expandedPlayerKeepsExplicitFullscreenInBothOrientations() {
+    for size in [CGSize(width: 466, height: 678), CGSize(width: 932, height: 430)] {
+      #expect(!AdaptiveNavigationLayout.isExpandedWindow(size))
+      #expect(!AdaptiveNavigationLayout.isExpandedWindow(CGSize(width: size.height, height: size.width)))
+    }
+    #expect(AdaptiveNavigationLayout.isExpandedWindow(CGSize(width: 669, height: 951)))
+    #expect(AdaptiveNavigationLayout.isExpandedWindow(CGSize(width: 951, height: 669)))
+  }
   @Test func defaultsAndHiddenStartupFallback() throws {
     let name = "browse-preferences-" + UUID().uuidString
     let defaults = try #require(UserDefaults(suiteName: name))
@@ -102,6 +110,16 @@ struct PlaybackSequenceTests {
     defaults.set("", forKey: "hiddenNavigationItems")
     defaults.set("NO", forKey: "showRecommended")
     #expect(!BrowsePreferences(defaults: defaults).allows(.recommend))
+  }
+  @Test func hidingPhoneLibraryKeepsLinksAndRoutesStartupThroughAccount() {
+    var preferences = BrowsePreferences(recommended: true, popular: true, start: "favorites",
+      hidden: "", order: "", showPhoneLibraryTab: false)
+    #expect(preferences.phoneTabs == [0, 1, 2, 4])
+    #expect(preferences.resolvedStart == .favorites && preferences.phoneStartTab == 4)
+    #expect(preferences.visible.filter(\.isLibrary).count == 4)
+    preferences.hidden.insert(.profile)
+    #expect(preferences.phoneTabs == [0, 1, 2, 3, 4])
+    #expect(preferences.phoneStartTab == 3)
   }
   @Test func sidebarRoundTripKeepsFeedPaginationAndPosition() {
     let store = Store()

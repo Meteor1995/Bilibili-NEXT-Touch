@@ -7,6 +7,11 @@ import SwiftUI
   var detail: Detail?
   var cid: Int?
   var resume: PlaybackResume?
+  var historyEntry: AccountHistoryEntry?
+  func initialPosition(for cid: Int, store: Store) -> Double {
+    historyEntry?.position(for: cid, localPosition: store.position(bvid, cid: cid))
+      ?? store.position(bvid, cid: cid)
+  }
   var queue: [PlaybackQueueItem] = []
   var comments = Comments()
   var section = 0
@@ -85,6 +90,7 @@ struct MobileProfileLink<Label: View>: View {
 
 struct MobilePlayerPage: View {
   @Bindable var store: Store
+  var tabletToolbar: TabletPlayerToolbar? = nil
   @State private var fallback = MobileVideoVisit(bvid: "")
   var body: some View {
     @Bindable var navigation = store.playerNavigation
@@ -96,13 +102,16 @@ struct MobilePlayerPage: View {
           MobilePlayerContent(store: store, visit: fallback)
         }
       }
+      .toolbar { if let tabletToolbar { tabletToolbar } }
       .navigationDestination(for: MobilePlayerRoute.self) { route in
-        switch route {
-        case .video(let id):
-          if let visit = navigation.visits[id] { MobilePlayerContent(store: store, visit: visit) }
-        case .profile(let mid):
-          MobileProfile(store: store, mid: mid)
-        }
+        Group {
+          switch route {
+          case .video(let id):
+            if let visit = navigation.visits[id] { MobilePlayerContent(store: store, visit: visit) }
+          case .profile(let mid):
+            MobileProfile(store: store, mid: mid)
+          }
+        }.toolbar { if let tabletToolbar { tabletToolbar } }
       }
     }
     .sheet(isPresented: $store.showLogin, onDismiss: { store.closeLogin() }) {

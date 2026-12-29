@@ -10,8 +10,12 @@ struct ImageGalleryTarget: Identifiable {
 }
 struct ImageGallery: View {
   let target: ImageGalleryTarget
+  var onClose: (() -> Void)? = nil
   @Environment(\.dismiss) private var dismiss
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  private func closeGallery() {
+    if let onClose { onClose() } else { dismiss() }
+  }
   @State private var index = 0
   @State private var image: NSImage?
   @State private var original: Data?
@@ -27,7 +31,7 @@ struct ImageGallery: View {
         Spacer()
         Button { change(-1) } label: { Image(systemName:"chevron.left") }.disabled(index == 0).help("上一张").keyboardShortcut(.leftArrow,modifiers:[])
         Button { change(1) } label: { Image(systemName:"chevron.right") }.disabled(index+1 >= target.urls.count).help("下一张").keyboardShortcut(.rightArrow,modifiers:[])
-        Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
+        Button("关闭") { closeGallery() }.keyboardShortcut(.cancelAction)
       }.buttonStyle(.appGlassButton)
       ZStack {
         Color.black.opacity(0.2)
@@ -47,7 +51,7 @@ struct ImageGallery: View {
         Button(saved ? "已保存" : "保存原图…") { save() }.disabled(original == nil)
       }.buttonStyle(.appGlassButton)
       if let error, image != nil { Text(error).font(.caption).foregroundStyle(.secondary) }
-    }.padding(20).frame(minWidth:700,minHeight:520).frame(width:900,height:680)
+    }.padding(20).frame(minWidth:640,idealWidth:860,maxWidth:900,minHeight:480,idealHeight:640,maxHeight:680)
       .background { GlassBackdrop() }
       .onAppear { index = min(max(0,target.selected),max(0,target.urls.count-1)) }
       .task(id:address) { await load() }

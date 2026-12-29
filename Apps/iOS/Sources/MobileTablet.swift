@@ -33,6 +33,59 @@ extension EnvironmentValues {
   }
 }
 
+struct TabletSearchField: View {
+  @Binding var text: String
+  @FocusState.Binding var focused: Bool
+  let submit: () -> Void
+  var body: some View {
+    HStack(spacing: 8) {
+      Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+      TextField("搜索视频或粘贴 BV 号", text: $text)
+        .focused($focused)
+        .submitLabel(.search).autocorrectionDisabled().textInputAutocapitalization(.never)
+        .onSubmit(submit).accessibilityIdentifier("tablet-search")
+    }.padding(.horizontal, 14).frame(minHeight: 44)
+      .background(.thinMaterial, in: .capsule).frame(maxWidth: 520)
+  }
+}
+
+/// Keep the browser actions in the player's own bar instead of stacking two bars.
+struct TabletPlayerToolbar: ToolbarContent {
+  let search: TabletSearchField
+  let width: CGFloat
+  let showSidebar: () -> Void
+  let showSettings: () -> Void
+  @State private var showSearch = false
+  var body: some ToolbarContent {
+    ToolbarItem(placement: .topBarLeading) {
+      Button(action: showSidebar) { Image(systemName: "sidebar.left") }
+        .accessibilityLabel("显示侧栏").accessibilityIdentifier("tablet-sidebar-toggle")
+    }
+    if width >= 560 {
+      ToolbarItem(placement: .principal) {
+        search.frame(width: min(520, width - 360))
+      }
+    } else {
+      // A narrow system bar can discard the principal item when the
+      // window controls and the player's navigation buttons compete for space.
+      ToolbarItem(placement: .topBarTrailing) {
+        Button { showSearch = true } label: { Image(systemName: "magnifyingglass") }
+          .accessibilityLabel("搜索").accessibilityIdentifier("tablet-player-search")
+          .popover(isPresented: $showSearch) {
+            search.frame(width: 280).padding()
+              .onAppear { search.focused = true }
+              .onSubmit { showSearch = false }
+              .presentationCompactAdaptation(.popover)
+          }
+      }
+    }
+    ToolbarItem(placement: .topBarTrailing) {
+      Button(action: showSettings) { Image(systemName: "gearshape") }
+        .accessibilityLabel("设置").accessibilityIdentifier("tablet-settings")
+    }
+  }
+}
+
 private enum TabletDestination: String, CaseIterable, Identifiable {
   case recommend = "推荐"
   case popular = "热门"
@@ -81,47 +134,70 @@ struct MobileTabletRoot: View {
     _selection = State(initialValue: TabletDestination(rawValue: store.browseDestination.title) ?? .recommend)
   }
   private var navigation = NavigationCustomization()
+  private var glass = MobileGlassPreference()
   @State private var search = ""
   @State private var submittedSearch = ""
   @State private var showingSidebar = false
   @AppStorage("tabletSidebarCollapsed") private var sidebarCollapsed = false
   @State private var loginAfterSidebar = false
   @State private var navigationRevision = 0
+  @State private var miniPlayerHeight: CGFloat = 0
   @FocusState private var searchFocused: Bool
   private var playing: Bool { store.showPlayer && !store.conversationPresented }
+  private var showingMiniPlayer: Bool { store.isPlaybackOpen && !store.showPlayer }
 
   var body: some View {
     GeometryReader { geometry in
       let expanded = geometry.size.width >= 900 && !textSize.isAccessibilitySize
-      let sidebarVisible = expanded && !sidebarCollapsed && !playing
-      HStack(alignment: .top, spacing: sidebarVisible ? 20 : 0) {
-        if sidebarVisible { sidebar.frame(width: 224) }
+      let margin: CGFloat = expanded ? 20 : 12
+      let sidebarWidth: CGFloat = 224
+      let gap: CGFloat = 20
+      let usesSidebar = expanded && !sidebarCollapsed
+      let sidebarVisible = usesSidebar && !playing
+      let browseWidth = geometry.size.width - margin * 2 - (usesSidebar ? sidebarWidth + gap : 0)
+      HStack(alignment: .top, spacing: sidebarVisible ? gap : 0) {
+        if sidebarVisible { sidebar.frame(width: sidebarWidth) }
         VStack(spacing: 16) {
-          topbar(expanded: expanded)
+          if !playing { topbar(expanded: expanded) }
           ZStack {
             // Destination-based links keep an implicit stack that an empty
             // NavigationPath cannot clear. A sidebar action replaces the whole
             // stack, including reselecting the currently active destination.
-            NavigationStack { destination }
+            NavigationStack {
+              // The stack consumes an outer bottom inset. Pass the floating player's
+              // measured footprint to the scrollable page inside the stack.
+              destination.safeAreaPadding(.bottom, showingMiniPlayer ? miniPlayerHeight : 0)
+            }
+              // Don't reflow the hidden feed twice when the player takes over the sidebar.
+              .frame(width: max(0, browseWidth))
               .id(navigationRevision).interfaceTransition()
               .opacity(playing ? 0 : 1).allowsHitTesting(!playing).accessibilityHidden(playing)
-            if playing { MobilePlayerPage(store: store).transition(.opacity) }
+            if playing {
+              MobilePlayerPage(store: store, tabletToolbar: TabletPlayerToolbar(
+                search: searchField, width: geometry.size.width - 2 * margin,
+                showSidebar: {
+                  searchFocused = false
+                  showingSidebar = true
+                },
+                showSettings: { select(.settings) })
+              ).transition(.opacity)
+            }
           }
           .interfaceAnimation(playing).interfaceAnimation(navigationRevision)
           .frame(maxWidth: .infinity, maxHeight: .infinity)
-          .clipShape(.rect(cornerRadius: AppMetrics.panelRadius))
           .overlay(alignment: .bottomTrailing) {
-            ZStack(alignment: .bottomTrailing) {
-              if store.isPlaybackOpen && !store.showPlayer {
-                MobileMiniPlayer(store: store)
-                  .padding(8).frame(maxWidth: expanded ? 420 : .infinity)
-                  .appGlassEffect(.regular, in: .rect(cornerRadius: AppMetrics.panelRadius))
-                  .padding(12).interfaceTransition(mini: true)
-              }
-            }.interfaceAnimation(store.isPlaybackOpen && !store.showPlayer)
+            if showingMiniPlayer {
+              MobileMiniPlayer(store: store)
+                .frame(maxWidth: expanded ? 420 : .infinity)
+                .appGlassEffect(.regular, in: .rect(cornerRadius: AppMetrics.panelRadius))
+                .padding(12)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { miniPlayerHeight = $0 }
+                .interfaceTransition(mini: true)
+            }
           }
+          .clipShape(.rect(cornerRadius: AppMetrics.panelRadius))
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
-      }.padding(expanded ? 20 : 12)
+      }.padding(.horizontal, margin).padding(.vertical, playing ? 6 : margin)
         .background(backdrop.ignoresSafeArea())
         .sheet(
           isPresented: $showingSidebar,
@@ -175,7 +251,7 @@ struct MobileTabletRoot: View {
         Text("Bilibili NEXT").font(.headline)
         Spacer(minLength: 0)
       }.padding(.horizontal, 18).frame(height: 68)
-        .appGlassEffect(.regular, in: .rect(cornerRadius: AppMetrics.panelRadius)).padding(.horizontal, 8)
+        .appGlassEffect(glass.surface, in: .rect(cornerRadius: AppMetrics.panelRadius)).padding(.horizontal, 8)
       // Glass backgrounds remain outside every scroll viewport, so their
       // shadows are never flattened/cropped into a rectangular tint.
       ViewThatFits(in: .vertical) {
@@ -230,7 +306,7 @@ struct MobileTabletRoot: View {
         }.scrollIndicators(.hidden).scrollEdgeEffectHidden()
           .accessibilityIdentifier("tablet-navigation-scroll-" + key)
       } else { navigationRows(items) }
-    }.padding(12).appGlassEffect(.regular, in: .rect(cornerRadius: AppMetrics.panelRadius))
+    }.padding(12).appGlassEffect(glass.surface, in: .rect(cornerRadius: AppMetrics.panelRadius))
   }
 
   private func navigationRows(_ items: [TabletDestination]) -> some View {
@@ -240,7 +316,7 @@ struct MobileTabletRoot: View {
         } label: {
           HStack(spacing: 10) {
             Image(systemName: item.symbol).frame(width: 20)
-            Text(item.rawValue)
+            Text(item.rawValue).fontWeight(selection == item ? .semibold : .regular)
             if item == .messages { MessageUnreadBadge(count: store.messageUnread.counts.total) }
             Spacer(minLength: 0)
           }.font(.subheadline).padding(.horizontal, 12).padding(.vertical, 11)
@@ -255,6 +331,9 @@ struct MobileTabletRoot: View {
       }
   }
 
+  private var searchField: TabletSearchField {
+    TabletSearchField(text: $search, focused: $searchFocused, submit: submitSearch)
+  }
   private func topbar(expanded: Bool) -> some View {
     HStack(spacing: 12) {
       Button {
@@ -266,14 +345,7 @@ struct MobileTabletRoot: View {
       }
       .accessibilityLabel(expanded && !sidebarCollapsed && !playing ? "收起侧栏" : "显示侧栏")
       .accessibilityIdentifier("tablet-sidebar-toggle")
-      HStack(spacing: 8) {
-        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-        TextField("搜索视频或粘贴 BV 号", text: $search)
-          .focused($searchFocused)
-          .submitLabel(.search).autocorrectionDisabled().textInputAutocapitalization(.never)
-          .onSubmit { submitSearch() }.accessibilityIdentifier("tablet-search")
-      }.padding(.horizontal, 14).frame(minHeight: 44)
-        .background(.thinMaterial, in: .capsule).frame(maxWidth: 520)
+      searchField
       Spacer(minLength: 0)
       Button {
         select(.settings)
@@ -281,7 +353,7 @@ struct MobileTabletRoot: View {
         Image(systemName: "gearshape").frame(width: 44, height: 44)
       }.accessibilityLabel("设置").accessibilityIdentifier("tablet-settings")
     }.padding(.horizontal, 12).frame(minHeight: 68)
-      .appGlassEffect(.regular, in: .rect(cornerRadius: AppMetrics.panelRadius))
+      .appGlassEffect(glass.surface, in: .rect(cornerRadius: AppMetrics.panelRadius))
   }
 
   @ViewBuilder private var destination: some View {

@@ -4,6 +4,68 @@ import UIKit
 @MainActor final class MobileSmokeTests: XCTestCase {
   override func setUpWithError() throws { continueAfterFailure = false }
 
+  func testVideoSwipeUpAndDownWorksWithHiddenControls() {
+    let tablet = UIDevice.current.userInterfaceIdiom == .pad
+    XCUIDevice.shared.orientation = tablet ? .landscapeLeft : .portrait
+    defer { XCUIDevice.shared.orientation = .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["--qa-ui", "--qa-navigation"]
+    app.launch()
+    if tablet { maximizeIPadWindow() }
+    let video = app.otherElements["video-player"].firstMatch
+    XCTAssertTrue(video.waitForExistence(timeout: 10))
+    let inline = video.frame
+    video.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == false"), object: app.buttons["全屏"])
+    let result = XCTWaiter.wait(for: [hidden], timeout: 3)
+    attach("controls-after-tap", app: app)
+    XCTAssertEqual(result, .completed)
+    video.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65)).press(forDuration: 0.05,
+      thenDragTo: video.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)))
+    XCTAssertTrue(app.buttons["退出全屏"].waitForExistence(timeout: 8))
+    XCTAssertGreaterThan(video.frame.width, inline.width)
+    video.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).press(forDuration: 0.05,
+      thenDragTo: video.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)))
+    XCTAssertTrue(app.buttons["全屏"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.buttons["return-from-player"].isHittable)
+    XCTAssertEqual(video.frame.width, inline.width, accuracy: 2)
+  }
+
+  func testHomeScrollsBehindMiniPlayerAndRevealsLastRow() {
+    let tablet = UIDevice.current.userInterfaceIdiom == .pad
+    XCUIDevice.shared.orientation = tablet ? .landscapeLeft : .portrait
+    defer { XCUIDevice.shared.orientation = .portrait }
+    let app = feedbackApp(extra: ["-autoLoadMore", "NO", "-appearance", "dark"])
+    let first = app.buttons["video-card-BV1xx411c7mD"]
+    first.tap()
+    let close = app.buttons["return-from-player"]
+    XCTAssertTrue(close.waitForExistence(timeout: 10))
+    close.tap()
+    let mini = app.buttons["mini-player-open"]
+    XCTAssertTrue(mini.waitForExistence(timeout: 5))
+    let feed = app.scrollViews["browse-list"]
+    let header = tablet ? app.staticTexts["tablet-page-heading"] : app.buttons["home-search"]
+    XCTAssertGreaterThanOrEqual(first.frame.minY, header.frame.maxY)
+    let headerY = header.frame.minY
+    feed.swipeUp()
+    attach("feed-under-bars", app: app)
+    XCTAssertTrue(header.isHittable)
+    XCTAssertEqual(header.frame.minY, headerY, accuracy: 1)
+    XCTAssertGreaterThan(feed.frame.maxY, mini.frame.midY)
+    let last = app.buttons["video-card-BV1yy411c7mD24"]
+    let more = app.buttons["加载更多"]
+    for _ in 0..<8 {
+      if more.isHittable && more.frame.maxY < mini.frame.minY { break }
+      feed.swipeUp()
+    }
+    attach("feed-end-above-mini", app: app)
+    XCTAssertTrue(last.isHittable)
+    XCTAssertLessThan(last.frame.maxY, mini.frame.minY)
+    XCTAssertTrue(more.isHittable)
+    XCTAssertLessThan(more.frame.maxY, mini.frame.minY)
+    XCTAssertTrue(mini.isHittable)
+  }
+
   func testFeedbackExpandedPhoneUsesPlayerColumnsWithPhoneNavigation() throws {
     guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("Expanded phone") }
     let app = XCUIApplication()
@@ -17,10 +79,18 @@ import UIKit
     let information = app.scrollViews["player-information"]
     XCTAssertTrue(information.exists)
     XCTAssertGreaterThanOrEqual(information.frame.minX, viewport.frame.maxX)
+    XCTAssertGreaterThan(information.frame.height, app.frame.height * 0.8)
+    let collapse = app.buttons["return-from-player"]
+    XCTAssertTrue(collapse.isHittable)
+    XCTAssertLessThanOrEqual(collapse.frame.maxY, viewport.frame.minY)
+    XCTAssertTrue(app.buttons["播放详情"].isHittable)
     XCTAssertEqual(viewport.frame.width / viewport.frame.height, 16.0 / 9, accuracy: 0.02)
     XCTAssertFalse(app.buttons["tablet-sidebar-toggle"].exists)
     attach("feedback-duo-player-columns", app: app)
-    app.buttons["return-from-player"].tap()
+    app.buttons["播放详情"].tap()
+    XCTAssertTrue(app.navigationBars["播放详情"].waitForExistence(timeout: 5))
+    app.buttons["完成"].tap()
+    collapse.tap()
     XCTAssertTrue(app.buttons["首页"].waitForExistence(timeout: 5))
     XCTAssertTrue(app.buttons["mini-player-open"].exists)
     attach("feedback-duo-phone-navigation", app: app)
@@ -33,6 +103,8 @@ import UIKit
     let search = app.buttons["home-search"]
     if UIDevice.current.userInterfaceIdiom == .pad {
       XCTAssertTrue(app.textFields["tablet-search"].waitForExistence(timeout: 10))
+      if !app.buttons["tablet-nav-dynamic"].exists { app.buttons["tablet-sidebar-toggle"].tap() }
+      XCTAssertTrue(app.buttons["tablet-nav-dynamic"].waitForExistence(timeout: 5))
       app.buttons["tablet-nav-dynamic"].tap()
     } else {
       XCTAssertTrue(search.waitForExistence(timeout: 10))
@@ -54,6 +126,96 @@ import UIKit
     attach("feedback-dynamic-video-grid", app: app)
     filter.buttons["全部"].tap()
     XCTAssertTrue(filter.buttons["全部"].isSelected)
+  }
+
+  func testHistoryStartsOnHiddenLibraryTabAndResumesAccountPosition() throws {
+    let app = XCUIApplication()
+    app.launchArguments = ["--qa-ui", "--qa-ui-pages", "--qa-history-resume", "-startPage", "history",
+      "-showPhoneLibraryTab", "NO", "-rememberPosition", "YES"]
+    app.launch()
+    if UIDevice.current.userInterfaceIdiom == .pad { maximizeIPadWindow() }
+    let row = app.buttons["history-entry-BV16v411e7CW"]
+    XCTAssertTrue(row.waitForExistence(timeout: 12))
+    XCTAssertFalse(app.tabBars.buttons["资料库"].exists)
+    row.tap()
+    let progress = app.sliders["player-progress"]
+    XCTAssertTrue(progress.waitForExistence(timeout: 10))
+    expectation(for: NSPredicate(format: "value == '0:48'"), evaluatedWith: progress)
+    waitForExpectations(timeout: 6)
+    XCTAssertEqual(app.buttons["player-play-pause"].value as? String, "已暂停")
+    attach("account-history-resume", app: app)
+    app.buttons["播放详情"].tap()
+    XCTAssertTrue(waitForValue("rendered-frame-status", "是", app: app))
+  }
+
+  func testAccountHistoryRemovalNeedsConfirmation() throws {
+    let app = XCUIApplication()
+    app.launchArguments = ["--qa-ui", "--qa-ui-pages", "--qa-history-removal", "-startPage", "history"]
+    app.launch()
+    if UIDevice.current.userInterfaceIdiom == .pad { maximizeIPadWindow() }
+    let row = app.buttons["history-entry-BV17v411e7CW"]
+    XCTAssertTrue(row.waitForExistence(timeout: 12))
+    XCTAssertTrue(row.label.contains("已收藏"))
+    row.swipeLeft()
+    let remove = app.buttons["删除账号记录"].firstMatch
+    XCTAssertTrue(remove.waitForExistence(timeout: 5))
+    remove.tap()
+    XCTAssertTrue(app.staticTexts["删除这条账号观看记录？"].waitForExistence(timeout: 4))
+    XCTAssertTrue(row.exists)
+    attach("history-removal-confirmation", app: app)
+    remove.tap()
+    XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+  }
+
+  func testDynamicAuthorAndProfileRelations() throws {
+    let app = XCUIApplication()
+    app.launchArguments = ["--qa-ui", "--qa-ui-pages", "-startPage", "dynamic"]
+    app.launch()
+    if UIDevice.current.userInterfaceIdiom == .pad { maximizeIPadWindow() }
+    let author = app.buttons["dynamic-author-22"]
+    XCTAssertTrue(author.waitForExistence(timeout: 12))
+    XCTAssertEqual(author.value as? String, "有新动态")
+    author.tap()
+    XCTAssertTrue(app.staticTexts["该作者的新动态"].waitForExistence(timeout: 6))
+    XCTAssertNotEqual(author.value as? String, "有新动态")
+    app.buttons.matching(NSPredicate(format: "label CONTAINS '动态测试作者' AND identifier != 'dynamic-author-22'")).firstMatch.tap()
+    XCTAssertTrue(app.buttons["profile-following"].waitForExistence(timeout: 6))
+    app.buttons["profile-following"].tap()
+    XCTAssertTrue(app.buttons["relation-22"].waitForExistence(timeout: 6))
+    attach("profile-following", app: app)
+    app.buttons["relation-22"].tap()
+    XCTAssertTrue(app.buttons["profile-followers"].waitForExistence(timeout: 6))
+    app.buttons["profile-followers"].tap()
+    XCTAssertTrue(app.buttons["relation-22"].waitForExistence(timeout: 6))
+  }
+
+  func testManualFullscreenSurvivesBackgroundAndShowsVolumeFeedback() throws {
+    guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("Phone orientation") }
+    XCUIDevice.shared.orientation = .portrait
+    defer { XCUIDevice.shared.orientation = .portrait }
+    let app = XCUIApplication()
+    app.launchArguments = ["--qa-ui", "--qa-navigation"]
+    app.launch()
+    XCTAssertTrue(app.buttons["全屏"].waitForExistence(timeout: 10))
+    app.buttons["全屏"].tap()
+    XCTAssertTrue(app.buttons["退出全屏"].waitForExistence(timeout: 6))
+    XCTAssertGreaterThan(app.frame.width, app.frame.height)
+    XCUIDevice.shared.press(.home)
+    XCTAssertTrue(app.wait(for: .runningBackground, timeout: 6))
+    app.activate()
+    expectation(for: NSPredicate { _, _ in
+      app.frame.width > app.frame.height && app.buttons["退出全屏"].isHittable
+    }, evaluatedWith: app)
+    waitForExpectations(timeout: 8)
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.80, dy: 0.6)).press(forDuration: 0.05,
+      thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.80, dy: 0.36)))
+    let feedback = app.staticTexts["gesture-seek-preview"]
+    XCTAssertTrue(feedback.exists)
+    XCTAssertTrue(feedback.label.contains("音量"))
+    XCTAssertTrue(feedback.waitForNonExistence(timeout: 3))
+    app.buttons["player-fullscreen-back"].tap()
+    XCTAssertTrue(app.buttons["return-from-player"].waitForExistence(timeout: 6))
+    XCTAssertLessThan(app.frame.width, app.frame.height)
   }
 
   func testCommentsLoadMoreFromEmptyPageAndReturnToTop() throws {
@@ -888,10 +1050,16 @@ import UIKit
     XCTAssertTrue(app.buttons["全屏"].isHittable)
     XCTAssertTrue(app.buttons["显示侧栏"].isHittable)
     XCTAssertFalse(app.buttons["退出全屏"].exists)
+    let search = app.textFields["tablet-search"]
+    XCTAssertTrue(search.isHittable)
+    XCTAssertTrue(app.buttons["tablet-settings"].isHittable)
+    XCTAssertEqual(search.frame.midY, app.buttons["return-from-player"].frame.midY, accuracy: 4)
     XCTAssertLessThan(title.frame.maxY, surface.frame.minY)
     XCTAssertEqual(surface.frame.width / surface.frame.height, 16.0 / 9, accuracy: 0.02)
     attach("ipad-desktop-player", app: app)
     let info = app.scrollViews["player-information"]
+    XCTAssertGreaterThan(info.frame.height, app.frame.height * 0.75)
+    XCTAssertGreaterThanOrEqual(info.frame.minX, surface.frame.maxX)
     let comments = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "评论 ")).firstMatch
     revealIPadElement(comments, scroll: info)
     comments.tap()
@@ -1041,6 +1209,19 @@ import UIKit
     XCTAssertTrue(app.buttons["全屏"].isHittable)
     revealIPadElement(app.staticTexts["player-title"], scroll: info)
     attach("ipad-narrow-window", app: app)
+    let search = app.textFields["tablet-search"]
+    if !search.isHittable {
+      let openSearch = app.buttons["tablet-player-search"]
+      XCTAssertTrue(openSearch.isHittable)
+      openSearch.tap()
+      XCTAssertTrue(search.waitForExistence(timeout: 4))
+      XCTAssertTrue(search.isHittable)
+      attach("ipad-narrow-search", app: app)
+      // The application frame includes the desktop outside the resized window.
+      search.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1))
+        .withOffset(CGVector(dx: 0, dy: 100)).tap()
+      XCTAssertTrue(search.waitForNonExistence(timeout: 4))
+    }
     app.buttons["显示侧栏"].tap()
     XCTAssertTrue(app.buttons["tablet-nav-history"].waitForExistence(timeout: 5))
     app.buttons["tablet-nav-history"].tap()
@@ -1279,6 +1460,49 @@ import UIKit
     XCTAssertEqual(list.frame.width, width, accuracy: 3)
   }
 
+  func testHomeQuickLayoutAndVideoMenu() {
+    if UIDevice.current.userInterfaceIdiom == .pad { XCUIDevice.shared.orientation = .landscapeLeft }
+    defer { XCUIDevice.shared.orientation = .portrait }
+    // A launch argument for mobileHomeColumns would override changes made by the menu.
+    let app = XCUIApplication()
+    app.launchArguments = ["--qa-ui", "--qa-ui-pages", "--qa-feed-retention", "-startPage", "recommend"]
+    app.launch()
+    if UIDevice.current.userInterfaceIdiom == .pad { maximizeIPadWindow() }
+    let layout = app.buttons["home-layout"]
+    XCTAssertTrue(layout.waitForExistence(timeout: 10))
+    layout.tap()
+    let single = app.buttons["单列"].firstMatch
+    XCTAssertTrue(single.waitForExistence(timeout: 4))
+    single.tap()
+    let first = app.buttons["video-card-BV1xx411c7mD"]
+    let second = app.buttons["video-card-BV1yy411c7mD2"]
+    XCTAssertTrue(first.waitForExistence(timeout: 5))
+    XCTAssertGreaterThan(second.frame.minY, first.frame.maxY)
+    layout.tap()
+    app.buttons["双列"].firstMatch.tap()
+    XCTAssertEqual(first.frame.minY, second.frame.minY, accuracy: 2)
+    let menu = app.buttons["video-menu-BV1xx411c7mD"]
+    XCTAssertTrue(menu.isHittable)
+    menu.tap()
+    XCTAssertTrue(app.buttons["稍后再看"].firstMatch.waitForExistence(timeout: 4))
+    XCTAssertTrue(app.buttons["复制链接"].firstMatch.exists)
+    XCTAssertTrue(app.buttons["不感兴趣"].firstMatch.exists)
+    XCTAssertFalse(app.buttons["收起播放器"].exists)
+    attach("quick-video-menu", app: app)
+  }
+
+  func testPhoneHomeHistoryAndChannels() throws {
+    guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("Phone navigation") }
+    let app = feedbackApp()
+    XCTAssertTrue(app.buttons["home-history"].waitForExistence(timeout: 8))
+    app.buttons["home-history"].tap()
+    XCTAssertTrue(app.navigationBars["观看记录"].waitForExistence(timeout: 6))
+    goBack(app)
+    app.buttons["直播"].firstMatch.tap()
+    XCTAssertTrue(app.navigationBars["放映厅"].waitForExistence(timeout: 6))
+    XCTAssertTrue(app.segmentedControls.buttons["直播"].firstMatch.isSelected)
+  }
+
   func testFeedbackSingleAndDoubleColumnPreference() {
     XCUIDevice.shared.orientation = .portrait
     for columns in [1, 2] {
@@ -1321,7 +1545,8 @@ import UIKit
       let first = app.buttons["video-card-BV1xx411c7mD"]
       XCTAssertTrue(first.label.contains("刷新 1"))
       let scroll = app.scrollViews["browse-list"]
-      scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.15)).press(forDuration: 0.1,
+      // The scroll view now extends under the pinned channels. Start on visible content.
+      first.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).press(forDuration: 0.1,
         thenDragTo: scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.85)))
       let pulled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
         first.label.contains("刷新 2") && first.isHittable
@@ -1604,9 +1829,9 @@ import UIKit
       XCTAssertGreaterThanOrEqual(first.frame.minY, heading.frame.maxY)
       let scroll = app.scrollViews["browse-list"]
       scroll.swipeUp(); scroll.swipeUp()
+      attach("tablet-scrolled-header-" + key, app: app)
       XCTAssertTrue(heading.isHittable)
       XCTAssertGreaterThanOrEqual(heading.frame.height, 28, "iPad title should stay visible at desktop size while scrolled")
-      attach("tablet-scrolled-header-" + key, app: app)
     }
     XCUIDevice.shared.orientation = .portrait
     let heading = app.staticTexts["tablet-page-heading"]

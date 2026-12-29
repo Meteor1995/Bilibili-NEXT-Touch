@@ -97,7 +97,8 @@ final class URLSessionRangeTransport: NSObject, URLSessionDataDelegate, Sendable
         newRequest request: URLRequest,
         completionHandler: @escaping (URLRequest?) -> Void
     ) {
-        guard let targetURL = request.url, PublicHTTPSURLPolicy().allows(targetURL) else {
+        guard let targetURL = request.url,
+              BiliMediaCDNURLPolicy().allows(targetURL) || PublicHTTPSURLPolicy().allows(targetURL) else {
             completionHandler(nil)
             return
         }

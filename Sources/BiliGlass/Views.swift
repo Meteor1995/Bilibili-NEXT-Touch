@@ -22,7 +22,7 @@ struct RootView: View {
   @State private var headerRefreshFrame = CGRect.zero
   @State private var searchFieldFrame = CGRect.zero
   @State private var searchPanelFrame = CGRect.zero
-  private var rootContent: some View {
+  private var windowContent: some View {
     ZStack {
       if !store.isAnyFullscreen { GlassBackdrop() }
       GeometryReader { viewport in
@@ -94,15 +94,34 @@ struct RootView: View {
     .background { InitialWindowFocus().frame(width: 0, height: 0) }
     .appWindowBackground()
   }
-  private var withSheets: some View {
-    rootContent
+  private var presentedContent: some View {
+    windowContent
     .background {
-      MainWindowChrome(toolbarControls: [headerLeadingFrame, headerRefreshFrame],
+      MainWindowChrome(toolbarControls: [headerLeadingFrame, searchFieldFrame, headerRefreshFrame],
         searchRegions: [searchFieldFrame, searchPanelFrame], searchActive: searchFocused,
         dismissSearch: dismissSearch,
         windowInactive: { searchFocused = false; store.coverPreview.stop() }).frame(width: 0, height: 0)
     }
-    .sheet(item: $store.imageGallery) { ImageGallery(target: $0) }
+    .overlay {
+      if let gallery = store.imageGallery {
+        ZStack {
+          Color.black.opacity(0.55)
+            .ignoresSafeArea()
+            .contentShape(Rectangle())
+            .onTapGesture { store.imageGallery = nil }
+          ImageGallery(target: gallery, onClose: { store.imageGallery = nil })
+            .clipShape(.rect(cornerRadius: 20))
+            .overlay {
+              RoundedRectangle(cornerRadius: 20)
+                .strokeBorder(.white.opacity(0.14), lineWidth: 1)
+                .allowsHitTesting(false)
+            }
+            .shadow(color: .black.opacity(0.45), radius: 32, y: 12)
+            .padding(28)
+        }
+        .transition(.opacity)
+      }
+    }
     .sheet(item: $diagnosticChallenge) { challenge in
       VStack {
         HStack { Text("官方验证").font(.headline); Spacer(); Button("关闭") { diagnosticChallenge = nil } }.padding(16)
@@ -155,7 +174,7 @@ struct RootView: View {
     }
   }
   var body: some View {
-    withSheets
+    presentedContent
     .task {
       #if DEBUG
         if let url = LocalPlaybackFixture.url {
@@ -251,11 +270,20 @@ struct RootView: View {
       }
       if store.showPlayer {
         Button {
-          store.leavePlayer()
+          store.goBackFromVideo()
         } label: {
           Label("返回", systemImage: "chevron.left").font(.system(size: 15, weight: .medium))
-        }.help("返回主界面")
+        }.help(store.canReturnToVideo ? "返回上一个视频" : "返回列表")
+          .accessibilityLabel(store.canReturnToVideo ? "返回上一个视频" : "返回列表")
+        if store.canReturnToVideo {
+          Button { store.leavePlayer() } label: {
+            Image(systemName: "rectangle.grid.2x2").font(.system(size: 15, weight: .medium))
+          }
+            .help("直接返回列表").accessibilityLabel("直接返回列表")
+        }
       }
+      }.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { headerLeadingFrame = $0 }
+      Spacer(minLength: 0)
       HStack(spacing: 10) {
         Image(systemName: "magnifyingglass").font(.system(size: 15)).foregroundStyle(.secondary)
         TextField("搜索视频或粘贴 BV 号", text: $store.query).font(.system(size: 15)).focused($searchFocused).textFieldStyle(.plain)
@@ -271,9 +299,9 @@ struct RootView: View {
           }.buttonStyle(.pointerPlain).help("清除搜索")
         }
       }.padding(.horizontal, 14).frame(maxWidth: 520).frame(height: AppLayout.mainToolbarHeight)
-        .background(.primary.opacity(0.065), in: .rect(cornerRadius: AppLayout.controlRadius))
+        .background(.primary.opacity(0.065), in: .capsule)
+        .overlay { Capsule().strokeBorder(.primary.opacity(0.09)).allowsHitTesting(false) }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { searchFieldFrame = $0 }
-      }.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { headerLeadingFrame = $0 }
       Spacer(minLength: 0)
       Button {
         if store.showPlayer { store.playback.retry(api: store.api) } else { store.reload() }
@@ -350,7 +378,9 @@ struct RootView: View {
           LoadMoreFooter(loading: store.busy, hasMore: store.hasMore, error: store.error, count: store.videos.count + store.searchUsers.count) { store.more() }
         }
       }.padding(AppLayout.pageInset).padding(.vertical, 8)
-    }.modifier(RememberedScroll(memory: store.browsePosition, tracking: !store.showPlayer && !store.busy))
+    }.modifier(RememberedScroll(memory: store.browsePosition, tracking: !store.showPlayer && !store.busy,
+      scrollingChanged: { store.coverPreview.setScrolling($0) }))
+      .onDisappear { store.coverPreview.stop(); store.coverPreview.setScrolling(false) }
       .id(store.browseKey)
       .accessibilityIdentifier("browse-list")
       .overlay { if store.busy && store.videos.isEmpty { ProgressView("正在加载") } }
@@ -358,18 +388,23 @@ struct RootView: View {
   private func videoGrid(_ videos: [Video]) -> some View {
     let isHome = store.activeQuery.isEmpty && [.recommend, .popular, .regions].contains(store.destination)
     let dense = isHome && compactFeed
-    let shown = store.activeQuery.isEmpty && store.destination == .recommend
+    let shown = !blockedKeywords.isEmpty && store.activeQuery.isEmpty && store.destination == .recommend
       ? videos.excludingRecommendationKeywords(blockedKeywords) : videos
+    let blocked = store.blockedAuthors
+    let filtered = blocked.isEmpty ? shown : shown.filter { !blocked.contains($0.ownerID ?? 0) }
+    let gap: CGFloat = dense ? 12 : 16
     return LazyVGrid(
-      columns: [GridItem(.adaptive(minimum: dense ? 190 : 230, maximum: dense ? 300 : 360), spacing: 14)],
-      alignment: .leading, spacing: dense ? 12 : 18
+      columns: [GridItem(.adaptive(minimum: dense ? 190 : 230, maximum: dense ? 300 : 360), spacing: gap)],
+      alignment: .leading, spacing: gap
     ) {
-      ForEach(shown.filter { !store.blockedAuthors.contains($0.ownerID ?? 0) }) { video in
+      ForEach(filtered) { video in
         Button {
           store.openFeedVideo(video)
         } label: {
-          VideoCard(video: video)
-        }.buttonStyle(InterfacePressStyle()).contextMenu {
+          VideoCard(video: video).equatable()
+        }.buttonStyle(InterfacePressStyle())
+          .accessibilityIdentifier("video-card-" + video.bvid)
+          .contextMenu {
           Button("播放") { store.open(video.bvid) }
           Button("稍后再看") { Task { do { let aid = try await store.api.videoAid(video); await store.addLater(aid) } catch { store.interactionMessage = error.localizedDescription } } }
           if store.destination == .later { Button("从稍后再看移除") { Task { do { try await store.api.removeWatchLater(video); store.reload() } catch { store.interactionMessage = error.localizedDescription } } } }
@@ -385,16 +420,18 @@ struct RootView: View {
     }
   }
 }
-struct VideoCard: View {
+struct VideoCard: View, Equatable {
   let video: Video
   var showsViews = true
   @Environment(\.coverPreview) private var preview
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.video == rhs.video && lhs.showsViews == rhs.showsViews
+  }
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
-      Thumbnail(url: video.cover, mode: .fill).aspectRatio(16 / 9, contentMode: .fit).clipShape(
-        RoundedRectangle(cornerRadius: AppLayout.mediaRadius)
-      ).overlay(alignment: .bottom) {
+      Thumbnail(url: video.cover, mode: .fill).aspectRatio(16 / 9, contentMode: .fit)
+      .overlay(alignment: .bottom) {
         HStack(spacing: 8) {
           if showsViews {
             Label(video.views.formatted(.number.notation(.compactName).locale(Locale(identifier: "zh_CN"))), systemImage: "play.fill")
@@ -402,7 +439,7 @@ struct VideoCard: View {
           }
           Spacer(minLength: 4)
           Text(duration(video.duration)).monospacedDigit()
-        }.font(.caption).foregroundStyle(.white).padding(8)
+        }.font(.caption.weight(.medium)).foregroundStyle(.white).padding(8)
           .background(alignment: .bottom) {
             LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .top, endPoint: .bottom)
               .padding(.top, -12)
@@ -417,9 +454,9 @@ struct VideoCard: View {
           else { preview?.stop(videoID: video.bvid) }
         }
         .onDisappear { preview?.stop(videoID: video.bvid) }
-      Text(video.title).font(.system(size: 14, weight: .medium)).lineLimit(2)
+      Text(video.title).font(.system(size: 14, weight: .medium)).lineLimit(2, reservesSpace: true)
         .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: 38, alignment: .topLeading).foregroundStyle(.primary).help(video.title)
+        .foregroundStyle(.primary).help(video.title)
       HStack(spacing: 8) {
         Text(video.author).lineLimit(1).truncationMode(.tail)
         Spacer(minLength: 2)
@@ -427,9 +464,10 @@ struct VideoCard: View {
           Text(date, format: .dateTime.year().month(.twoDigits).day(.twoDigits))
             .fixedSize().help("发布时间 · " + date.formatted(AppDateFormat.timestamp))
         }
-      }.font(.caption).foregroundStyle(.secondary)
-    }.padding(10).background(.primary.opacity(0.04), in: .rect(cornerRadius: AppLayout.itemRadius))
-      .contentShape(.rect(cornerRadius: AppLayout.itemRadius)).cardHover()
+      }.font(.system(size: 12)).foregroundStyle(.secondary)
+    }.padding(8).padding(.bottom, 2)
+      .background(.primary.opacity(0.045), in: .rect(cornerRadius: AppLayout.panelRadius))
+      .contentShape(.rect(cornerRadius: AppLayout.panelRadius))
   }
   private func duration(_ t: Int) -> String {
     t >= 3600
@@ -441,27 +479,27 @@ struct Thumbnail: View {
   let url: String
   let mode: ContentMode
   var placeholder = "play.rectangle"
-  @State private var loaded: (url: String, pixels: Int, image: NSImage)?
+  @State private var loaded: (url: String, pixels: Int, image: CGImage)?
   @Environment(\.displayScale) private var displayScale
   var body: some View {
     GeometryReader { g in
-      let pixels = ThumbnailCache.pixelSize(Int(max(g.size.width, g.size.height) * displayScale))
+      let pixels = ThumbnailCache.displayPixels(g.size, scale: displayScale)
       Group {
         if let loaded, loaded.url == url {
-          Image(nsImage: loaded.image).resizable().aspectRatio(contentMode: mode)
+          Image(decorative: loaded.image, scale: 1).resizable().aspectRatio(contentMode: mode)
         } else {
           Rectangle().fill(.quaternary).overlay {
             Image(systemName: placeholder).font(.title).foregroundStyle(.tertiary)
           }
         }
-      }.frame(width: g.size.width, height: g.size.height).clipped()
+      }.frame(width: g.size.width, height: g.size.height).clipped().contentShape(.rect)
       .task(id: "\(url)|\(pixels)") {
-        guard loaded?.url != url || loaded?.pixels != pixels else { return }
-        let value = url.hasPrefix("//") ? "https:" + url : url.replacingOccurrences(of: "http://", with: "https://")
-        guard let target = URL(string: value),
+        guard pixels > 0 else { return }
+        if let loaded, loaded.url == url, loaded.pixels >= pixels { return }
+        guard let target = BiliImageURL.parse(url),
           let decoded = try? await ThumbnailCache.shared.thumbnail(target, maxPixelSize: pixels), !Task.isCancelled
         else { return }
-        loaded = (url, pixels, NSImage(cgImage: decoded, size: .zero))
+        loaded = (url, pixels, decoded)
       }
     }.onDisappear { loaded = nil }
   }
